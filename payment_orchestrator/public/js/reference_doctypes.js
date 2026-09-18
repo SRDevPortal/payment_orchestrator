@@ -303,7 +303,7 @@ payment_orchestrator.render_dashboard_intent = function(row) {
         <div style="padding:8px 0;border-bottom:1px solid #eee;">
             <div>
                 <b>${__('Payment Intent')}:</b>
-                <a href="${intent_url}">${payment_orchestrator.escape_html(row.name)}</a>
+                ${row.details_restricted ? payment_orchestrator.escape_html(row.name) : `<a href="${intent_url}">${payment_orchestrator.escape_html(row.name)}</a>`}
             </div>
             <div style="font-size:12px;color:#666;margin-top:2px;">
                 ${payment_orchestrator.escape_html(lifecycle)}
@@ -577,6 +577,11 @@ payment_orchestrator.show_payment_whatsapp_message = function(payment_intent, $c
         freeze_message: __('Preparing message...'),
         callback(r) {
             const data = r.message || {};
+            if (data.details_restricted) {
+                if ($container && $container.length) $container.find('.po-message-preview').remove();
+                payment_orchestrator.render_payment_result_notice($container, data.message, 'orange');
+                return;
+            }
             if (data.message) {
                 payment_orchestrator.render_message_preview($container, data.message);
                 if ($button && $button.length) {
@@ -654,8 +659,8 @@ payment_orchestrator.send_payment_whatsapp = function(payment_intent, mobile_no,
             if (data.ok) {
                 const delivery_status = data.delivery_status || 'Sent';
                 const sent_message = ['Delivered', 'Read'].includes(delivery_status)
-                    ? __('WhatsApp {0} to {1}', [delivery_status, data.mobile_no || ''])
-                    : __('WhatsApp message sent to {0}. Delivery status will update shortly.', [data.mobile_no || '']);
+                    ? __('WhatsApp {0} to {1}', [delivery_status, data.mask_mobile || data.mobile_no || ''])
+                    : __('WhatsApp message sent to {0}. Delivery status will update shortly.', [data.mask_mobile || data.mobile_no || '']);
                 payment_orchestrator.render_payment_result_notice(
                     $container,
                     sent_message,
@@ -786,7 +791,7 @@ payment_orchestrator.watch_payment_completion = function(payment_intent, options
 
                 if (
                     intent.payment_mode === 'Payment Link'
-                    && intent.provider_link_id
+                    && (intent.has_provider_link || intent.provider_link_id)
                     && ['Pine Labs', 'Razorpay'].includes(intent.gateway)
                 ) {
                     frappe.call({
@@ -806,7 +811,7 @@ payment_orchestrator.watch_payment_completion = function(payment_intent, options
                     });
                 } else if (
                     intent.payment_mode === 'QR Code'
-                    && intent.provider_qr_id
+                    && (intent.has_provider_qr || intent.provider_qr_id)
                     && intent.gateway === 'Razorpay'
                 ) {
                     frappe.call({
@@ -824,7 +829,7 @@ payment_orchestrator.watch_payment_completion = function(payment_intent, options
                     });
                 } else if (
                     intent.payment_mode === 'POS'
-                    && intent.provider_pos_request_id
+                    && (intent.has_provider_pos_request || intent.provider_pos_request_id)
                     && intent.gateway === 'Pine Labs'
                 ) {
                     frappe.call({
@@ -884,13 +889,12 @@ payment_orchestrator.watch_payment_completion = function(payment_intent, options
 
 payment_orchestrator.hide_payment_dialog = function(dialog) {
     payment_orchestrator.blur_active_modal_element();
-    if (dialog && dialog.hide) {
-        dialog.hide();
-    }
-    if (frappe.msg_dialog && frappe.msg_dialog.hide) {
-        frappe.msg_dialog.hide();
-    }
-    if (frappe.hide_msgprint) {
+    // The watcher and message dialog usually refer to the same modal.
+    const dialogs = new Set([dialog, frappe.msg_dialog]);
+    dialogs.forEach((item) => {
+        if (item && item.hide) item.hide();
+    });
+    if ((!frappe.msg_dialog || !frappe.msg_dialog.hide) && frappe.hide_msgprint) {
         frappe.hide_msgprint();
     }
 };

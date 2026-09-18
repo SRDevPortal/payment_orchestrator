@@ -1,3 +1,4 @@
+from payment_orchestrator.api.common.privacy_response import project_payment_response
 import hashlib
 
 import frappe
@@ -110,14 +111,14 @@ def fetch_payment_link(payment_intent):
         if not getattr(event.flags, "existing_provider_event", False):
             event.db_set("processing_status", "Processed")
     event.db_set("payment_intent", intent.name)
-    return {
+    return project_payment_response("pinelabs_link", {
         "gateway": "Pine Labs",
         "payment_intent": intent.name,
         "provider_status": data.get("status"),
         "processed": bool(result),
         "result": result,
         "provider_response": data,
-    }
+    })
 
 
 def create_payment_link_event(data, intent=None, event_type="pinelabs.payment_link.status"):
@@ -409,7 +410,7 @@ def fetch_pos_payment_status(payment_intent):
         apply_pos_success(intent, response)
     elif is_pos_terminal_failure(response):
         apply_pos_terminal_failure(intent, response)
-    return {
+    return project_payment_response("pinelabs_pos", {
         "payment_intent": intent.name,
         "gateway": frappe.db.get_value("Payment Intent", intent.name, "gateway"),
         "payment_mode": frappe.db.get_value("Payment Intent", intent.name, "payment_mode"),
@@ -418,7 +419,7 @@ def fetch_pos_payment_status(payment_intent):
         "failed": is_pos_terminal_failure(response),
         "failure_message": response.get("ResponseMessage") if is_pos_terminal_failure(response) else None,
         "provider_response": response,
-    }
+    })
 
 
 def is_pos_approved(response):
@@ -468,6 +469,12 @@ def apply_pos_terminal_failure(intent, response):
 def publish_pos_failure(payment_intent, message):
     try:
         requested_by = frappe.db.get_value("Payment Intent", payment_intent, "requested_by")
+        if not requested_by:
+            return  # Never broadcast an unaddressed provider failure.
+        if frappe.conf.get("privacy_shield_desk_enabled", False):
+            from privacy_shield.policy import current_capabilities
+            if not current_capabilities(requested_by).view_full:
+                message = "The terminal payment failed. Please retry or contact accounts."
         frappe.publish_realtime(
             "payment_orchestrator_payment_failed",
             {

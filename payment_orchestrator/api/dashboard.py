@@ -1,4 +1,5 @@
 import frappe
+from payment_orchestrator.api.common.privacy_response import project_payment_response
 
 from payment_orchestrator.api.common.validation import ensure_reference_read_permission
 from payment_orchestrator.services import update_reference_payment_summary
@@ -7,7 +8,7 @@ from payment_orchestrator.utils import get_settings, is_doctype_enabled
 
 @frappe.whitelist()
 def get_reference_dashboard(reference_doctype, reference_name):
-    return _get_reference_dashboard(reference_doctype, reference_name)
+    return project_payment_response("dashboard", _get_reference_dashboard(reference_doctype, reference_name))
 
 
 def _get_reference_dashboard(reference_doctype, reference_name):

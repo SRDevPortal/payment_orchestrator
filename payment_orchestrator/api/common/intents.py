@@ -1,4 +1,5 @@
 import frappe
+from payment_orchestrator.api.common.privacy_response import project_payment_response
 
 from payment_orchestrator.api.common.validation import (
     ensure_payment_intent_action_permission,
@@ -13,7 +14,7 @@ def get_payment_intent(payment_intent):
     ensure_reference_read_permission(doc.reference_doctype, doc.reference_name)
     sync_payment_whatsapp_delivery_status(doc)
     doc.reload()
-    return doc.as_dict()
+    return project_payment_response("intent", doc.as_dict())
 
 
 @frappe.whitelist()

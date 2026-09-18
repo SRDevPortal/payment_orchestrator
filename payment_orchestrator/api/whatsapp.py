@@ -1,4 +1,5 @@
 import frappe
+from payment_orchestrator.api.common.privacy_response import project_payment_response
 from frappe import _
 
 from payment_orchestrator.api.common.validation import (
@@ -20,14 +21,14 @@ def send_payment_request(payment_intent, mobile_no=None):
     try:
         result = send_payment_whatsapp_message(intent, mobile_no=mobile_no)
         frappe.local.message_log = []
-        return result
+        return project_payment_response("message_result", result)
     except Exception as exc:
         frappe.local.message_log = []
-        return {
+        return project_payment_response("message_result", {
             "ok": False,
             "payment_intent": intent.name,
             "message": str(exc),
-        }
+        })
 
 
 @frappe.whitelist()
@@ -36,13 +37,13 @@ def get_payment_message_preview(payment_intent, mobile_no=None):
     ensure_payment_intent_read_permission(intent)
     ensure_whatsapp_supported_payment_intent(intent)
     recipient = resolve_payment_whatsapp_recipient(intent, mobile_no=mobile_no)
-    return {
+    return project_payment_response("message_preview", {
         "ok": True,
         "payment_intent": intent.name,
         "message": build_payment_whatsapp_message(intent, recipient=recipient),
         "mobile_no": recipient.get("mobile_no"),
         "display_name": recipient.get("display_name"),
-    }
+    })
 
 
 def ensure_whatsapp_supported_payment_intent(intent):

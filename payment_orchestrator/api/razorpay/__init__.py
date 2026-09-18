@@ -1,3 +1,4 @@
+from payment_orchestrator.api.common.privacy_response import project_payment_response
 import frappe
 from frappe.utils import flt
 
@@ -109,7 +110,7 @@ def fetch_payment_link(payment_intent):
     if not apply_unpaid_terminal_provider_status(intent, data.get("status"), data):
         intent.db_set("payment_status", data.get("status"))
         intent.db_set("provider_payload_snapshot", frappe.as_json(data))
-    return data
+    return project_payment_response("razorpay", data)
 
 
 @frappe.whitelist()
@@ -126,7 +127,7 @@ def fetch_qr_code(payment_intent):
         intent.db_set("qr_status", data.get("status"))
         intent.db_set("payment_status", data.get("status"))
         intent.db_set("provider_payload_snapshot", frappe.as_json(data))
-    return data
+    return project_payment_response("razorpay", data)
 
 
 @frappe.whitelist()
@@ -143,7 +144,7 @@ def close_qr_code(payment_intent):
         intent.db_set("qr_status", data.get("status"))
         intent.db_set("payment_status", data.get("status"))
         intent.db_set("provider_payload_snapshot", frappe.as_json(data))
-    return data
+    return project_payment_response("razorpay", data)
 
 
 @frappe.whitelist()
@@ -176,4 +177,4 @@ def refund_payment(payment_intent, amount=None, notes=None):
     response = client.create_refund(intent.provider_payment_id, payload)
     intent.db_set("payment_status", "refund_initiated")
     intent.db_set("refund_status", "Refund Initiated")
-    return response
+    return project_payment_response("refund", response)
