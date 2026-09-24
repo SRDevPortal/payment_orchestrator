@@ -84,7 +84,7 @@ def create_qr_code(reference_doctype, reference_name, amount, request_type=None,
 
     response = RazorpayQRCodeAdapter(settings=settings).create(intent, context)
 
-    return {
+    return project_payment_response("qr_creation", {
         "payment_intent": intent.name,
         "gateway": intent.gateway,
         "payment_mode": intent.payment_mode,
@@ -93,7 +93,7 @@ def create_qr_code(reference_doctype, reference_name, amount, request_type=None,
         "qr_status": intent.qr_status,
         "provider_status": intent.payment_status,
         "response": response,
-    }
+    })
 
 
 @frappe.whitelist()

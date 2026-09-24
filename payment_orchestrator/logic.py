@@ -246,6 +246,8 @@ def create_refund_payment_entry_for_intent(intent, amount, refund_id=None):
 
 def _publish_payment_completion(intent, payment_entry_name=None, allocated_amount=0):
     try:
+        if not intent.requested_by:
+            return
         frappe.publish_realtime(
             'payment_orchestrator_payment_completed',
             {

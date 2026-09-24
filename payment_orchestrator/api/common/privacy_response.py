@@ -19,6 +19,16 @@ def project_payment_response(kind, response):
     from privacy_shield.policy import current_capabilities
     if current_capabilities().view_full:
         return response
+    if kind == "qr_creation":
+        # Keep the QR display contract; provider-hosted content needs separate review.
+        return {
+            "payment_intent": response.get("payment_intent"),
+            "gateway": "Razorpay", "payment_mode": "QR Code",
+            "qr_code_url": response.get("qr_code_url"),
+            "qr_status": _status(response.get("qr_status")),
+            "provider_status": _status(response.get("provider_status")),
+            "details_restricted": True,
+        }
     if kind in ("message_preview", "message_result"):
         from privacy_shield.masking import mask_number
         ok = bool(response.get("ok"))
