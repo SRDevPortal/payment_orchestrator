@@ -13,7 +13,7 @@ from payment_orchestrator.notifications.whatsapp import (
 )
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def send_payment_request(payment_intent, mobile_no=None):
     intent = frappe.get_doc("Payment Intent", payment_intent)
     ensure_payment_intent_action_permission(intent)
