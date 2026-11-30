@@ -406,19 +406,33 @@ def update_encounter_status_after_payment(intent, was_fully_paid=False):
         )
         return None
 
-    current_status = frappe.db.get_value('Patient Encounter', intent.reference_name, 'sr_encounter_status') or ''
+    # Serialize transitions and evaluate guards against the latest encounter state.
+    encounter = frappe.get_doc('Patient Encounter', intent.reference_name, for_update=True)
+    current_status = encounter.sr_encounter_status or ''
     if current_status == target_status:
         return target_status
     status_at_request = (getattr(intent, 'encounter_status_at_request', None) or '').strip()
     if status_at_request and current_status != status_at_request:
         return None
 
-    frappe.db.set_value('Patient Encounter', intent.reference_name, 'sr_encounter_status', target_status)
+    # Saving runs Auto PEX once through before_save, after payment fields are synced.
+    # Fail the transaction if prescription processing fails instead of persisting
+    # a successful-looking transition with missing prescriptions.
+    encounter.sr_encounter_status = target_status
+    encounter.flags.auto_pex_raise_on_error = True
     try:
-        encounter = frappe.get_doc('Patient Encounter', intent.reference_name)
+        encounter.save(ignore_permissions=True)
+    except Exception:
+        frappe.log_error(
+            frappe.get_traceback(),
+            f'Payment Orchestrator encounter transition failed: {intent.reference_name}',
+        )
+        raise
+    final_status = encounter.sr_encounter_status
+    try:
         encounter.add_comment(
             'Info',
-            f'Encounter Status automatically changed to {target_status} after successful payment '
+            f'Encounter Status automatically changed to {final_status} after successful payment '
             f'{intent.provider_payment_id or intent.name} (Payment Intent {intent.name}).',
         )
     except Exception:
@@ -426,7 +440,7 @@ def update_encounter_status_after_payment(intent, was_fully_paid=False):
             frappe.get_traceback(),
             f'Payment Orchestrator encounter status comment failed for {intent.reference_name}',
         )
-    return target_status
+    return final_status
 
 
 def apply_unpaid_terminal_provider_status(intent, provider_status=None, provider_payload=None):

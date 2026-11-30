@@ -199,7 +199,7 @@ class EncounterStatusAfterPaymentTests(TestCase):
         values.update(overrides)
         return SimpleNamespace(**values)
 
-    def _fake_frappe(self, encounter_status="Payment Approvel Requested", status_active=1):
+    def _fake_frappe(self, encounter_status="Payment Approvel Requested", status_active=1, save_hook=None):
         state = {
             "encounter_status": encounter_status,
             "set_calls": [],
@@ -221,18 +221,33 @@ class EncounterStatusAfterPaymentTests(TestCase):
                 return status_active
             return None
 
-        def set_value(doctype, name, fieldname, value):
-            state["set_calls"].append((doctype, name, fieldname, value))
-            state["encounter_status"] = value
+        def get_doc(doctype, name, *, for_update=False):
+            self.assertTrue(for_update)
+            doc = SimpleNamespace(
+                name=name,
+                sr_encounter_status=state["encounter_status"],
+                flags=SimpleNamespace(),
+                add_comment=lambda comment_type, text: state["comments"].append((comment_type, text)),
+            )
+
+            def save(*, ignore_permissions=False):
+                self.assertTrue(ignore_permissions)
+                self.assertTrue(doc.flags.auto_pex_raise_on_error)
+                if save_hook:
+                    save_hook(doc)
+                state["set_calls"].append(doc.sr_encounter_status)
+                state["encounter_status"] = doc.sr_encounter_status
+
+            doc.save = save
+            return doc
 
         fake = SimpleNamespace(
-            db=SimpleNamespace(exists=exists, get_value=get_value, set_value=set_value),
+            db=SimpleNamespace(exists=exists, get_value=get_value),
             get_meta=lambda doctype: SimpleNamespace(
                 has_field=lambda fieldname: fieldname in {"sr_encounter_status", "is_active"}
             ),
-            get_doc=lambda doctype, name: SimpleNamespace(
-                add_comment=lambda comment_type, text: state["comments"].append((comment_type, text))
-            ),
+            get_doc=get_doc,
+            get_traceback=lambda: "test traceback",
             log_error=lambda message, title: state["errors"].append((message, title)),
         )
         return fake, state
@@ -250,6 +265,49 @@ class EncounterStatusAfterPaymentTests(TestCase):
         self.assertEqual(state["encounter_status"], "PRX Requested")
         self.assertEqual(len(state["set_calls"]), 1)
         self.assertIn("Payment Intent PI-0001", state["comments"][0][1])
+
+    def test_save_hook_output_status_is_preserved_and_reported(self):
+        def auto_pex_hook(doc):
+            self.assertEqual(doc.sr_encounter_status, "PRX Requested")
+            doc.sr_encounter_status = "Prx Ready"
+
+        fake_frappe, state = self._fake_frappe(save_hook=auto_pex_hook)
+        settings = SimpleNamespace(encounter_status_after_payment="PRX Requested")
+        with patch("payment_orchestrator.logic.frappe", fake_frappe), patch(
+            "payment_orchestrator.logic.get_settings", return_value=settings
+        ):
+            result = update_encounter_status_after_payment(self._intent())
+            update_encounter_status_after_payment(self._intent(), was_fully_paid=True)
+
+        self.assertEqual(result, "Prx Ready")
+        self.assertEqual(state["encounter_status"], "Prx Ready")
+        self.assertEqual(len(state["set_calls"]), 1)
+        self.assertIn("changed to Prx Ready", state["comments"][0][1])
+
+    def test_save_failure_propagates_with_encounter_error_context(self):
+        def failing_hook(doc):
+            raise ValueError("prescription failed")
+
+        fake_frappe, state = self._fake_frappe(save_hook=failing_hook)
+        settings = SimpleNamespace(encounter_status_after_payment="PRX Requested")
+        with patch("payment_orchestrator.logic.frappe", fake_frappe), patch(
+            "payment_orchestrator.logic.get_settings", return_value=settings
+        ), self.assertRaisesRegex(ValueError, "prescription failed"):
+            update_encounter_status_after_payment(self._intent())
+
+        self.assertEqual(state["set_calls"], [])
+        self.assertEqual(state["comments"], [])
+        self.assertIn("ENC-0001", state["errors"][0][1])
+
+    def test_already_at_target_does_not_save_again(self):
+        fake_frappe, state = self._fake_frappe(encounter_status="PRX Requested")
+        settings = SimpleNamespace(encounter_status_after_payment="PRX Requested")
+        with patch("payment_orchestrator.logic.frappe", fake_frappe), patch(
+            "payment_orchestrator.logic.get_settings", return_value=settings
+        ):
+            result = update_encounter_status_after_payment(self._intent())
+        self.assertEqual(result, "PRX Requested")
+        self.assertEqual(state["set_calls"], [])
 
     def test_full_payment_replaces_current_status_with_configured_status(self):
         fake_frappe, state = self._fake_frappe(encounter_status="PRX Ready")
