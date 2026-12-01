@@ -1,3 +1,6 @@
+import hashlib
+import json
+
 import frappe
 from frappe.utils import cint, flt, getdate, nowdate
 
@@ -27,11 +30,9 @@ def process_provider_payment_success(payload, event_doc=None):
             'reason': 'Unable to resolve a local Payment Intent from webhook payload',
         }
 
-    frappe.db.sql(
-        'select name from `tabPayment Intent` where name=%s for update',
-        payment_intent_name,
-    )
-    intent = frappe.get_doc('Payment Intent', payment_intent_name)
+    # A locking read must also load the document: a preceding ordinary read
+    # can establish an old REPEATABLE READ snapshot while another callback runs.
+    intent = frappe.get_doc('Payment Intent', payment_intent_name, for_update=True)
     was_fully_paid = is_payment_intent_fully_paid(intent)
     if intent.provider_payment_id and intent.provider_payment_id == payment_entity.get('id'):
         if intent.reference_doctype == 'Patient Encounter':
@@ -478,13 +479,25 @@ def apply_unpaid_terminal_provider_status(intent, provider_status=None, provider
     return mapped_status
 
 
+def _encounter_payment_row_name(intent):
+    identity = [
+        intent.reference_name,
+        intent.gateway or '',
+        intent.provider_payment_id or _provider_reference_no(intent) or intent.name,
+    ]
+    digest = hashlib.sha256(json.dumps(identity, separators=(',', ':')).encode()).hexdigest()
+    return 'po-' + digest
+
+
 def sync_encounter_multi_payment_from_intent(intent):
     if intent.reference_doctype != 'Patient Encounter' or not intent.reference_name:
         return None
     if not frappe.db.exists('Patient Encounter', intent.reference_name):
         return None
 
-    encounter = frappe.get_doc('Patient Encounter', intent.reference_name)
+    # Serialize inserts across intents for this encounter and load children with
+    # current reads. An ordinary read can miss a just-committed payment row.
+    encounter = frappe.get_doc('Patient Encounter', intent.reference_name, for_update=True)
     if not frappe.get_meta('Patient Encounter').get_field('enc_multi_payments'):
         return None
 
@@ -520,7 +533,9 @@ def sync_encounter_multi_payment_from_intent(intent):
         'idx': next_idx,
         **values,
     })
-    row.insert(ignore_permissions=True)
+    # The primary key is a second line of defence for repeated provider events.
+    # Existing randomly named rows are still found and reused above.
+    row.insert(ignore_permissions=True, set_name=_encounter_payment_row_name(intent))
     frappe.db.set_value('Patient Encounter', encounter.name, 'modified', frappe.utils.now(), update_modified=False)
     return row.name
 
