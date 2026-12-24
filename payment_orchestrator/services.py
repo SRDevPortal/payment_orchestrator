@@ -246,34 +246,28 @@ def update_reference_payment_summary(reference_doctype: str, reference_name: str
 
     where_clause, values = _payment_intent_reference_where(reference_doctype, reference_name)
 
-    summary = frappe.db.sql(
-        f"""
-        select coalesce(sum(amount_requested), 0) as total_requested,
-               coalesce(sum(amount_paid - coalesce(amount_refunded, 0)), 0) as total_paid,
-               coalesce(sum(amount_refunded), 0) as total_refunded,
-               coalesce(sum(amount_allocated), 0) as total_allocated,
-               coalesce(sum(amount_unallocated), 0) as total_unallocated
-        from `tabPayment Intent`
-        where {where_clause}
-        """,
-        values,
-        as_dict=True,
-    )[0]
-
-    latest_rows = frappe.db.sql(
+    # Compute totals and newest intent from the same statement snapshot.
+    rows = frappe.db.sql(
         f"""
         select name, status, payment_status, pos_request_status, pos_failure_reason, qr_status,
-               amount_requested, amount_paid, amount_refunded, amount_allocated,
-               amount_unallocated, allocation_status
+               amount_requested, amount_paid,
+               coalesce(sum(amount_requested) over (), 0) as total_requested,
+               coalesce(sum(amount_paid - coalesce(amount_refunded, 0)) over (), 0) as total_paid,
+               coalesce(sum(amount_refunded) over (), 0) as total_refunded,
+               coalesce(sum(amount_allocated) over (), 0) as total_allocated,
+               coalesce(sum(amount_unallocated) over (), 0) as total_unallocated
         from `tabPayment Intent`
         where {where_clause}
-        order by modified desc
+        order by modified desc, name desc
         limit 1
         """,
         values,
         as_dict=True,
     )
-    latest_intent = latest_rows[0] if latest_rows else None
+    latest_intent = rows[0] if rows else None
+    summary = latest_intent or frappe._dict(
+        total_requested=0, total_paid=0, total_refunded=0, total_allocated=0, total_unallocated=0
+    )
     payment_status = derive_reference_payment_status(summary, latest_intent)
 
     meta = frappe.get_meta(reference_doctype)

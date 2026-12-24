@@ -403,3 +403,28 @@ class ReferencePaymentStatusBackfillTests(TestCase):
             references = add_reference_payment_status._payment_reference_names('Sales Invoice')
 
         self.assertEqual(references, ['SINV-1', 'SINV-2'])
+
+
+class SummarySnapshotTests(TestCase):
+    def test_empty_summary_and_refund_use_one_intent_read_each(self):
+        import frappe
+        from payment_orchestrator import services
+        db = MagicMock()
+        db.sql.side_effect = [[], [frappe._dict(
+            name="INT-2", total_requested=100, total_paid=75, total_refunded=25,
+            total_allocated=50, total_unallocated=25,
+        )]]
+        with (
+            patch.object(frappe, "db", db),
+            patch.object(frappe, "get_meta"),
+            patch.object(services, "is_doctype_enabled", return_value=True),
+        ):
+            empty = services.update_reference_payment_summary("Patient Encounter", "PE")
+            paid = services.update_reference_payment_summary("Sales Invoice", "INV")
+        self.assertEqual(db.sql.call_count, 2)
+        self.assertEqual(db.sql.call_args.args[1], ("Sales Invoice", "INV", "INV"))
+        self.assertIsNone(empty["po_last_payment_intent"])
+        self.assertEqual(empty["payment_status"], "Not Requested")
+        self.assertEqual(paid["po_last_payment_intent"], "INT-2")
+        self.assertEqual(paid["payment_status"], "Partially Refunded")
+        self.assertEqual(paid["po_total_paid"], 75)
