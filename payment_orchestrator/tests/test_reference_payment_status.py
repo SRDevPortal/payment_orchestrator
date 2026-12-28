@@ -428,3 +428,24 @@ class SummarySnapshotTests(TestCase):
         self.assertEqual(paid["po_last_payment_intent"], "INT-2")
         self.assertEqual(paid["payment_status"], "Partially Refunded")
         self.assertEqual(paid["po_total_paid"], 75)
+
+    def test_saved_reference_skips_unchanged_fields_but_returns_full_summary(self):
+        import frappe
+        from payment_orchestrator import services
+
+        doc = FakeReferenceDoc(po_total_requested=0, po_total_paid=0, po_total_allocated=0,
+                               po_total_unallocated=0, po_payment_status="Not Requested",
+                               po_last_payment_intent=None)
+        db = MagicMock()
+        db.sql.return_value = []
+        with (
+            patch.object(frappe, "db", db),
+            patch.object(frappe, "get_meta"),
+            patch.object(services, "is_doctype_enabled", return_value=True),
+        ):
+            summary = services.update_reference_payment_summary(doc.doctype, doc.name, saved_doc=doc)
+            db.set_value.assert_not_called()
+            self.assertEqual(summary["po_total_paid"], 0)
+            doc.po_total_requested = 75
+            services.update_reference_payment_summary(doc.doctype, doc.name, saved_doc=doc)
+            db.set_value.assert_called_once_with(doc.doctype, doc.name, {"po_total_requested": 0}, update_modified=False)

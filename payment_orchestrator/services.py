@@ -233,7 +233,7 @@ def derive_reference_payment_status(summary, latest_intent=None) -> str:
     return 'Awaiting Payment'
 
 
-def update_reference_payment_summary(reference_doctype: str, reference_name: str) -> dict:
+def update_reference_payment_summary(reference_doctype: str, reference_name: str, *, saved_doc=None) -> dict:
     if not is_doctype_enabled(reference_doctype):
         return {
             'reference_doctype': reference_doctype,
@@ -285,8 +285,11 @@ def update_reference_payment_summary(reference_doctype: str, reference_name: str
     if meta.get_field('po_last_payment_intent'):
         updates['po_last_payment_intent'] = latest_intent.name if latest_intent else None
 
-    if updates:
-        frappe.db.set_value(reference_doctype, reference_name, updates, update_modified=False)
+    changes = updates
+    if saved_doc is not None:
+        changes = {field: value for field, value in updates.items() if saved_doc.get(field) != value}
+    if changes:
+        frappe.db.set_value(reference_doctype, reference_name, changes, update_modified=False)
 
     return {
         'reference_doctype': reference_doctype,

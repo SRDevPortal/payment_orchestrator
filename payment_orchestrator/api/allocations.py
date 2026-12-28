@@ -39,6 +39,10 @@ def sync_reference_summary(reference_doctype=None, reference_name=None, doc=None
         update_reference_payment_summary,
     )
 
+    # Only a real document event has just persisted its summary fields.
+    # Never trust the public API payload as the state of the database.
+    from frappe.model.document import Document
+    saved = isinstance(reference_doctype, Document) and reference_name == "on_update"
     if getattr(reference_doctype, "doctype", None) and not isinstance(reference_doctype, str):
         doc = reference_doctype
         reference_doctype = None
@@ -56,7 +60,10 @@ def sync_reference_summary(reference_doctype=None, reference_name=None, doc=None
         if not reference_has_payment_intents(reference_doctype, reference_name):
             return None
 
-    summary = update_reference_payment_summary(reference_doctype, reference_name)
+    if saved:
+        summary = update_reference_payment_summary(reference_doctype, reference_name, saved_doc=doc)
+    else:
+        summary = update_reference_payment_summary(reference_doctype, reference_name)
     if doc is not None:
         _apply_payment_summary_to_doc(doc, summary)
     return summary
