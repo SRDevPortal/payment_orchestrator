@@ -1,9 +1,12 @@
 import json
 import hashlib
+from contextlib import contextmanager
+from time import monotonic
 from urllib.parse import parse_qsl
 
 import frappe
 from frappe.utils import escape_html
+from frappe.exceptions import QueryDeadlockError, QueryTimeoutError
 
 from payment_orchestrator.logic import process_provider_payment_success, process_provider_refund
 from payment_orchestrator.api.pinelabs import (
@@ -48,11 +51,66 @@ def razorpay():
         frappe.local.response['http_status_code'] = 400
         return {'ok': False, 'message': 'Invalid JSON payload'}
 
+    if not isinstance(data, dict) or not isinstance(data.get('event'), str):
+        frappe.local.response['http_status_code'] = 400
+        return {'ok': False, 'message': 'Invalid webhook event'}
+
+    started = monotonic()
+    try:
+        with _webhook_lock_budget():
+            return _receive_razorpay(payload, data, settings)
+    except (QueryTimeoutError, QueryDeadlockError):
+        frappe.db.rollback()
+        frappe.local.response['http_status_code'] = 503
+        return {'ok': False, 'message': 'Payment processing busy. Retry delivery.'}
+    finally:
+        elapsed = monotonic() - started
+        if elapsed >= 2:
+            frappe.logger('payment_orchestrator').warning(
+                'Slow Razorpay webhook processing: %.2fs', elapsed
+            )
+
+
+@contextmanager
+def _webhook_lock_budget():
+    """Limit individual InnoDB row waits without changing other requests."""
+    if frappe.db.db_type != 'mariadb':
+        yield
+        return
+    previous = frappe.db.sql('SELECT @@SESSION.innodb_lock_wait_timeout')[0][0]
+    if previous > 5:
+        frappe.db.sql('SET SESSION innodb_lock_wait_timeout=5')
+    try:
+        yield
+    finally:
+        if previous > 5:
+            frappe.db.sql('SET SESSION innodb_lock_wait_timeout=%s', (previous,))
+
+
+@contextmanager
+def _delivery_lock(guard_key, enabled):
+    # The receipt is already committed. Serialize only identical deliveries
+    # through the final payment commit, including on separate web workers.
+    if not enabled or frappe.db.db_type != 'mariadb':
+        yield True
+        return
+    key = 'po_rzp_' + guard_key[:56]
+    acquired = frappe.db.sql('SELECT GET_LOCK(%s, 1)', (key,))[0][0] == 1
+    try:
+        yield acquired
+    finally:
+        if acquired:
+            frappe.db.sql('SELECT RELEASE_LOCK(%s)', (key,))
+
+
+def _receive_razorpay(payload, data, settings):
     guard_key = hashlib.sha256(payload.encode('utf-8')).hexdigest()
 
     event = frappe.get_doc({
         'doctype': 'Payment Provider Event',
         'provider': 'Razorpay',
+        'event_type': data['event'],
+        'event_id': _resolve_event_id(data),
         'received_on': now_ts(),
         'payload': payload if settings.store_full_webhook_payload else '{}',
         'verification_status': 'Verified',
@@ -62,42 +120,43 @@ def razorpay():
     event.insert(ignore_permissions=True)
     frappe.db.commit()
 
-    if settings.enable_duplicate_webhook_guard and frappe.db.exists('Payment Provider Event', {
-        'duplicate_guard_key': guard_key,
-        'name': ['!=', event.name],
-        'processing_status': ['in', ['Processed', 'Duplicate']],
-    }):
-        event.db_set('processing_status', 'Duplicate')
-        return {'ok': True, 'duplicate': True}
+    guarded = settings.enable_duplicate_webhook_guard
+    with _delivery_lock(guard_key, guarded) as acquired:
+        try:
+            if not acquired:
+                raise QueryTimeoutError('Razorpay delivery already being processed')
+            if guarded and frappe.db.exists('Payment Provider Event', {
+                'provider': 'Razorpay',
+                'duplicate_guard_key': guard_key,
+                'name': ['!=', event.name],
+                'processing_status': ['in', ['Processed', 'Duplicate']],
+            }):
+                result = {'duplicate': True}
+            else:
+                result = _dispatch_event(data, event)
 
-    event.db_set('event_type', data.get('event'))
-    event.db_set('event_id', _resolve_event_id(data))
-
-    try:
-        result = _dispatch_event(data, event)
-        if result.get('duplicate'):
-            event.db_set('processing_status', 'Duplicate')
-        elif result.get('ignored'):
-            event.db_set('processing_status', 'Ignored')
-            event.db_set('error_message', result.get('reason') or f"Ignored event {result.get('event') or ''}")
-        else:
-            event.db_set('processing_status', 'Processed')
-        if result.get('payment_intent'):
-            event.db_set('payment_intent', result.get('payment_intent'))
-        if result.get('payment_entry'):
-            event.db_set('payment_entry', result.get('payment_entry'))
-        return {'ok': True, **result}
-    except Exception:
-        traceback = frappe.get_traceback()
-        frappe.db.rollback()
-        frappe.db.set_value(
-            'Payment Provider Event',
-            event.name,
-            {'processing_status': 'Failed', 'error_message': traceback},
-            update_modified=False,
-        )
+            values = {'processing_status': 'Processed'}
+            if result.get('duplicate'):
+                values['processing_status'] = 'Duplicate'
+            elif result.get('ignored'):
+                values['processing_status'] = 'Ignored'
+                values['error_message'] = result.get('reason') or f"Ignored event {result.get('event') or ''}"
+            for field in ('payment_intent', 'payment_entry'):
+                if result.get(field):
+                    values[field] = result[field]
+            event.db_set(values)
+        except Exception:
+            traceback = frappe.get_traceback()
+            frappe.db.rollback()
+            frappe.db.set_value(
+                'Payment Provider Event', event.name,
+                {'processing_status': 'Failed', 'error_message': traceback},
+                update_modified=False,
+            )
+            frappe.db.commit()
+            raise
         frappe.db.commit()
-        raise
+        return {'ok': True, **result}
 
 
 @frappe.whitelist(allow_guest=True)

@@ -519,6 +519,8 @@ class WebhookIngressTests(TestCase):
             get_doc=lambda *args, **kwargs: event,
             get_traceback=lambda: "processing traceback",
             db=SimpleNamespace(
+                db_type="mariadb",
+                sql=lambda *args: [(1,)],
                 commit=lambda: calls.append("commit"),
                 rollback=lambda: calls.append("rollback"),
                 exists=lambda *args, **kwargs: False,

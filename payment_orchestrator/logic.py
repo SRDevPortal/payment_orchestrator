@@ -52,21 +52,24 @@ def process_provider_payment_success(payload, event_doc=None):
     if amount_paid > flt(intent.amount_requested or 0) and not getattr(settings, 'allow_overpayment', 0):
         frappe.throw('Provider payment amount is greater than requested amount')
 
-    intent.db_set('provider_payment_id', payment_entity.get('id'))
-    intent.db_set('gateway', intent.gateway or ('Pine Labs' if intent.request_channel == 'POS' else 'Razorpay'))
-    intent.db_set('payment_mode', intent.payment_mode or ('POS' if intent.request_channel == 'POS' else 'Payment Link'))
-    intent.db_set('provider_event_id', payment_entity.get('id'))
-    intent.db_set('provider_pos_request_id', payment_entity.get('pos_request_id') or payment_entity.get('payment_request_id') or intent.provider_pos_request_id)
-    intent.db_set('provider_order_id', payment_entity.get('order_id') or intent.provider_order_id)
-    intent.db_set('provider_qr_id', payment_entity.get('qr_code_id') or payment_entity.get('qr_code') or intent.provider_qr_id)
-    intent.db_set('provider_terminal_id', payment_entity.get('terminal_id') or payment_entity.get('device_id') or intent.provider_terminal_id)
-    intent.db_set('payment_status', payment_entity.get('status'))
+    values = {
+        'provider_payment_id': payment_entity.get('id'),
+        'gateway': intent.gateway or ('Pine Labs' if intent.request_channel == 'POS' else 'Razorpay'),
+        'payment_mode': intent.payment_mode or ('POS' if intent.request_channel == 'POS' else 'Payment Link'),
+        'provider_event_id': payment_entity.get('id'),
+        'provider_pos_request_id': payment_entity.get('pos_request_id') or payment_entity.get('payment_request_id') or intent.provider_pos_request_id,
+        'provider_order_id': payment_entity.get('order_id') or intent.provider_order_id,
+        'provider_qr_id': payment_entity.get('qr_code_id') or payment_entity.get('qr_code') or intent.provider_qr_id,
+        'provider_terminal_id': payment_entity.get('terminal_id') or payment_entity.get('device_id') or intent.provider_terminal_id,
+        'payment_status': payment_entity.get('status'),
+        'amount_paid': amount_paid,
+        'amount_unallocated': amount_paid,
+        'paid_on': frappe.utils.now_datetime(),
+        'provider_payload_snapshot': as_json(payload),
+    }
     if intent.request_channel == 'POS':
-        intent.db_set('pos_request_status', payment_entity.get('status') or 'paid')
-    intent.db_set('amount_paid', amount_paid)
-    intent.db_set('amount_unallocated', amount_paid)
-    intent.db_set('paid_on', frappe.utils.now_datetime())
-    intent.db_set('provider_payload_snapshot', as_json(payload))
+        values['pos_request_status'] = payment_entity.get('status') or 'paid'
+    intent.db_set(values)
 
     intent.reload()
     if intent.reference_doctype == 'Patient Encounter':
@@ -162,8 +165,7 @@ def process_provider_refund(payment_id, refund_id, refund_amount, provider_statu
     if not intent_name:
         return {'ignored': True, 'event': 'refund', 'reason': 'No local Payment Intent found for refund'}
 
-    frappe.db.sql('select name from `tabPayment Intent` where name=%s for update', intent_name)
-    intent = frappe.get_doc('Payment Intent', intent_name)
+    intent = frappe.get_doc('Payment Intent', intent_name, for_update=True)
     processed_refund_ids = frappe.parse_json(getattr(intent, 'provider_refund_ids', None) or '[]')
     if not isinstance(processed_refund_ids, list):
         processed_refund_ids = []
