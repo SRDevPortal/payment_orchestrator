@@ -406,6 +406,26 @@ class ReferencePaymentStatusBackfillTests(TestCase):
 
 
 class SummarySnapshotTests(TestCase):
+    def test_dashboard_matches_payment_workflow_without_updating_reference(self):
+        import frappe
+        from payment_orchestrator import services
+
+        db = MagicMock()
+        db.sql.return_value = [frappe._dict(
+            name="INT", total_requested=100, total_paid=75, total_refunded=25,
+            total_allocated=50, total_unallocated=25,
+        )]
+        with (
+            patch.object(frappe, "db", db),
+            patch.object(frappe, "get_meta"),
+            patch.object(services, "is_doctype_enabled", return_value=True),
+        ):
+            result = services.update_reference_payment_summary("Patient Encounter", "PE", persist=False)
+            db.set_value.assert_not_called()
+            self.assertEqual(result["po_total_paid"], 75)
+            self.assertEqual(result, services.update_reference_payment_summary("Patient Encounter", "PE"))
+            db.set_value.assert_called_once()
+
     def test_empty_summary_and_refund_use_one_intent_read_each(self):
         import frappe
         from payment_orchestrator import services

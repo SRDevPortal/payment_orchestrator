@@ -36,7 +36,7 @@ def _get_reference_dashboard(reference_doctype, reference_name):
             'intents': [],
         }
 
-    summary = update_reference_payment_summary(reference_doctype, reference_name)
+    summary = update_reference_payment_summary(reference_doctype, reference_name, persist=False)
     return {
         'has_history': True,
         'summary': with_currency(summary, intents),

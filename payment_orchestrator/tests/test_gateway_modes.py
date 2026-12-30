@@ -601,7 +601,7 @@ class ReferenceDashboardTests(TestCase):
         self.assertTrue(result["has_history"])
         self.assertEqual(result["intents"], intents)
         self.assertEqual(result["summary"]["total_paid"], 100)
-        update_summary.assert_called_once_with("Patient Encounter", "HLC-ENC-PAID")
+        update_summary.assert_called_once_with("Patient Encounter", "HLC-ENC-PAID", persist=False)
 
     def test_sales_invoice_uses_scoped_filters_and_deduplicates_intents(self):
         direct = {

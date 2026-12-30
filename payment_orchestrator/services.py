@@ -233,7 +233,10 @@ def derive_reference_payment_status(summary, latest_intent=None) -> str:
     return 'Awaiting Payment'
 
 
-def update_reference_payment_summary(reference_doctype: str, reference_name: str, *, saved_doc=None) -> dict:
+def update_reference_payment_summary(
+    reference_doctype: str, reference_name: str, *, saved_doc=None, persist: bool = True
+) -> dict:
+    """Calculate current totals. Only payment and document workflows persist them."""
     if not is_doctype_enabled(reference_doctype):
         return {
             'reference_doctype': reference_doctype,
@@ -288,7 +291,7 @@ def update_reference_payment_summary(reference_doctype: str, reference_name: str
     changes = updates
     if saved_doc is not None:
         changes = {field: value for field, value in updates.items() if saved_doc.get(field) != value}
-    if changes:
+    if persist and changes:
         frappe.db.set_value(reference_doctype, reference_name, changes, update_modified=False)
 
     return {
